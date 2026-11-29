@@ -33,7 +33,7 @@ from gate4 import (
 from validation import validate_single_emoji
 from weekly import parse_timestamp, week_phase
 
-GATE4_UI_SCHEMA_VERSION = 17
+GATE4_UI_SCHEMA_VERSION = 18
 
 
 def _turkey_service(store):
@@ -47,9 +47,18 @@ def _season_results_with_turkey(store, season: int) -> list[dict[str, Any]]:
 
 
 def _turkey_badge_ids(store, season: int) -> set[str]:
-    if season <= 2026:
-        return set()  # No database read or extra Sunday load in the current season.
-    return _turkey_service(store).next_season_champions(season)
+    """Winners wear the trophy immediately in 2026 and retain the 2027 award.
+
+    Read only finalized special_results, never the provisional live board.
+    Older/future seasons retain the existing previous-season trophy rule.
+    """
+    service = _turkey_service(store)
+    if season == 2026:
+        return {str(row["player_id"]) for row in service.results(season=season)
+                if row.get("is_champion")}
+    if season < 2026:
+        return set()
+    return service.next_season_champions(season)
 
 
 def _turkey_loser_badge_ids(store, season: int) -> set[str]:
@@ -74,6 +83,19 @@ def _award_badges_markdown(player_id: str, *, trophy_ids: set[str] | None = None
     if player_id in (loser_ids or set()):
         badges.append(loser_badge_markdown())
     return (' ' + ' '.join(badges)) if badges else ''
+
+
+def _badged_name_html(nickname: str, player_id: str, *, trophy_ids: set[str] | None = None, loser_ids: set[str] | None = None) -> str:
+    """Render a safe display-only name without changing persisted nicknames."""
+    return escape(str(nickname)) + _award_badges_html(str(player_id), trophy_ids=trophy_ids, loser_ids=loser_ids)
+
+
+def _badge_name_map(leaderboard: list[dict[str, Any]], *, trophy_ids: set[str] | None = None, loser_ids: set[str] | None = None):
+    """Resolve older social-card name-only data to registered player IDs."""
+    id_by_name = {str(row.get("nickname") or "").casefold(): str(row.get("player_id") or "")
+                  for row in leaderboard}
+    return lambda nickname: _badged_name_html(str(nickname), id_by_name.get(str(nickname).casefold(), ""),
+                                               trophy_ids=trophy_ids, loser_ids=loser_ids)
 
 
 # Previous release: GATE4_UI_SCHEMA_VERSION = 13
@@ -358,11 +380,12 @@ def _render_personal_sunday_drama(
     )
 
 
-def _storylines(bundle: dict[str, Any], leaderboard: list[dict[str, Any]]) -> None:
+def _storylines(bundle: dict[str, Any], leaderboard: list[dict[str, Any]], *, trophy_ids: set[str] | None = None, loser_ids: set[str] | None = None) -> None:
     story = build_storylines(bundle, leaderboard)
     popular = story.get("most_popular")
     alone = story.get("went_alone") or []
     same = story.get("same_brain") or []
+    badged = _badge_name_map(leaderboard, trophy_ids=trophy_ids, loser_ids=loser_ids)
 
     st.markdown("### Sunday Storylines")
     cards: list[str] = []
@@ -378,7 +401,7 @@ def _storylines(bundle: dict[str, Any], leaderboard: list[dict[str, Any]]) -> No
         more = len(alone) - 1
         more_html = f'<div class="story-more">+ {more} other solo pick{"s" if more != 1 else ""}</div>' if more > 0 else ""
         cards.append(
-            f'<div class="story-card"><div class="story-icon">🦄</div><div class="story-title">Went Alone</div><div class="story-main">{escape(str(item["nickname"]))}</div><div class="small">Only one on {escape(str(item["player_name"]))}</div>{more_html}</div>'
+            f'<div class="story-card"><div class="story-icon">🦄</div><div class="story-title">Went Alone</div><div class="story-main">{badged(item["nickname"])}</div><div class="small">Only one on {escape(str(item["player_name"]))}</div>{more_html}</div>'
         )
     else:
         cards.append('<div class="story-card"><div class="story-icon">🦄</div><div class="story-title">Went Alone</div><div class="small">No solo picks this week.</div></div>')
@@ -386,7 +409,7 @@ def _storylines(bundle: dict[str, Any], leaderboard: list[dict[str, Any]]) -> No
     if same:
         names = same[0]
         cards.append(
-            f'<div class="story-card"><div class="story-icon">👯</div><div class="story-title">Same Brain</div><div class="story-main">{escape(" + ".join(names[:3]))}</div><div class="small">Picked the exact same five</div></div>'
+            f'<div class="story-card"><div class="story-icon">👯</div><div class="story-title">Same Brain</div><div class="story-main">{" + ".join(badged(n) for n in names[:3])}</div><div class="small">Picked the exact same five</div></div>'
         )
     else:
         cards.append('<div class="story-card"><div class="story-icon">👯</div><div class="story-title">Same Brain</div><div class="small">No identical lineups.</div></div>')
@@ -435,7 +458,7 @@ button.addEventListener("click", copyText);
     )
 
 
-def _weekly_recap(store, week: dict[str, Any], bundle: dict[str, Any], leaderboard: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def _weekly_recap(store, week: dict[str, Any], bundle: dict[str, Any], leaderboard: list[dict[str, Any]], *, trophy_ids: set[str] | None = None, loser_ids: set[str] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     season_results = store.get_weekly_results(season=int(week.get("season") or NFL_SEASON))
     season = add_zero_point_players(build_season_standings(
         season_results + _turkey_service(store).results(season=int(week.get("season") or NFL_SEASON))
@@ -447,13 +470,14 @@ def _weekly_recap(store, week: dict[str, Any], bundle: dict[str, Any], leaderboa
         current_week=int(week.get("nfl_week") or 0),
     )
 
+    badged = _badge_name_map(leaderboard + season, trophy_ids=trophy_ids, loser_ids=loser_ids)
     champions = list(recap.get("champions") or [])
     if champions:
-        names = " + ".join(str(row.get("nickname") or "Champion") for row in champions)
+        names = " + ".join(badged(row.get("nickname") or "Champion") for row in champions)
         score = float(champions[0].get("score") or 0)
         title = "Co-Champions" if len(champions) > 1 else "Champion"
         st.markdown(
-            f'<div class="recap-hero"><div class="recap-kicker">🏆 WEEKLY {escape(title.upper())}</div><div class="recap-champion">{escape(names)}</div><div class="recap-score">{score:.1f} points</div></div>',
+            f'<div class="recap-hero"><div class="recap-kicker">🏆 WEEKLY {escape(title.upper())}</div><div class="recap-champion">{names}</div><div class="recap-score">{score:.1f} points</div></div>',
             unsafe_allow_html=True,
         )
 
@@ -467,7 +491,7 @@ def _weekly_recap(store, week: dict[str, Any], bundle: dict[str, Any], leaderboa
     solo = recap.get("boldest_solo")
     if solo:
         cards.append(
-            f'<div class="recap-card"><div class="story-icon">🦄</div><div class="story-title">Boldest Solo</div><div class="story-main">{escape(str(solo["nickname"]))}</div><div class="small">Only one on {escape(str(solo["player_name"]))} • {float(solo["points"]):.1f} pts</div></div>'
+            f'<div class="recap-card"><div class="story-icon">🦄</div><div class="story-title">Boldest Solo</div><div class="story-main">{badged(solo["nickname"])}</div><div class="small">Only one on {escape(str(solo["player_name"]))} • {float(solo["points"]):.1f} pts</div></div>'
         )
     else:
         cards.append('<div class="recap-card"><div class="story-icon">🦄</div><div class="story-title">Boldest Solo</div><div class="small">No solo picks this week.</div></div>')
@@ -475,10 +499,10 @@ def _weekly_recap(store, week: dict[str, Any], bundle: dict[str, Any], leaderboa
     closest = recap.get("closest_finish")
     if closest:
         if closest.get("tied"):
-            closest_main = f'{escape(str(closest["upper"]))} + {escape(str(closest["lower"]))}'
+            closest_main = f'{badged(closest["upper"])} + {badged(closest["lower"])}'
             closest_small = f'Dead heat at {float(closest["upper_score"]):.1f}'
         else:
-            closest_main = f'{escape(str(closest["upper"]))} over {escape(str(closest["lower"]))}'
+            closest_main = f'{badged(closest["upper"])} over {badged(closest["lower"])}'
             closest_small = f'Just {float(closest["gap"]):.1f} points apart'
         cards.append(
             f'<div class="recap-card"><div class="story-icon">🤏</div><div class="story-title">Closest Finish</div><div class="story-main">{closest_main}</div><div class="small">{closest_small}</div></div>'
@@ -487,17 +511,17 @@ def _weekly_recap(store, week: dict[str, Any], bundle: dict[str, Any], leaderboa
     same = recap.get("same_brain") or []
     if same:
         cards.append(
-            f'<div class="recap-card"><div class="story-icon">👯</div><div class="story-title">Same Brain</div><div class="story-main">{escape(" + ".join(str(name) for name in same[:3]))}</div><div class="small">Picked the exact same five</div></div>'
+            f'<div class="recap-card"><div class="story-icon">👯</div><div class="story-title">Same Brain</div><div class="story-main">{" + ".join(badged(name) for name in same[:3])}</div><div class="small">Picked the exact same five</div></div>'
         )
     else:
         cards.append('<div class="recap-card"><div class="story-icon">👯</div><div class="story-title">Same Brain</div><div class="small">No identical lineups this week.</div></div>')
 
     mover = recap.get("biggest_mover")
     if mover and mover.get("movers"):
-        names = " + ".join(str(row.get("nickname") or "Player") for row in mover["movers"][:3])
+        names = " + ".join(badged(row.get("nickname") or "Player") for row in mover["movers"][:3])
         places = int(mover.get("places") or 0)
         cards.append(
-            f'<div class="recap-card"><div class="story-icon">📈</div><div class="story-title">Biggest Mover</div><div class="story-main">{escape(names)}</div><div class="small">Up {places} place{"s" if places != 1 else ""} in the season race</div></div>'
+            f'<div class="recap-card"><div class="story-icon">📈</div><div class="story-title">Biggest Mover</div><div class="story-main">{names}</div><div class="small">Up {places} place{"s" if places != 1 else ""} in the season race</div></div>'
         )
     elif int(week.get("nfl_week") or 0) <= 1:
         cards.append('<div class="recap-card"><div class="story-icon">📈</div><div class="story-title">Season Race</div><div class="story-main">And we’re off</div><div class="small">Week 1 sets the starting order.</div></div>')
@@ -515,10 +539,13 @@ def _weekly_recap(store, week: dict[str, Any], bundle: dict[str, Any], leaderboa
     return season, recap
 
 
-def _render_roster_detail(row: dict[str, Any], current_player_id: str) -> None:
+def _render_roster_detail(row: dict[str, Any], current_player_id: str, *, trophy_ids: set[str] | None = None, loser_ids: set[str] | None = None) -> None:
     is_self = str(row.get("player_id")) == str(current_player_id)
     with st.container(border=True):
-        st.markdown(f"#### {row.get('emoji','🏈')} {row.get('nickname','Player')} • {float(row.get('score') or 0):.1f} pts")
+        st.markdown(
+            f"#### {escape(str(row.get('emoji') or '🏈'))} "
+            f"{_badged_name_html(str(row.get('nickname') or 'Player'), str(row.get('player_id') or ''), trophy_ids=trophy_ids, loser_ids=loser_ids)} "
+            f"• {float(row.get('score') or 0):.1f} pts", unsafe_allow_html=True)
         st.caption("Tap the same leaderboard row again to close.")
         for roster in row.get("roster") or []:
             pos = str(roster.get("position") or "")
@@ -590,7 +617,7 @@ def _leaderboard_rows(leaderboard: list[dict[str, Any]], current_player_id: str,
             args=(row_player_id,) if detail else None,
         )
         if detail and selected_id == row_player_id:
-            _render_roster_detail(row, current_player_id)
+            _render_roster_detail(row, current_player_id, trophy_ids=trophy_ids, loser_ids=loser_ids)
 
 
 # Legacy cadence marker only: @st.fragment(run_every="60s")
@@ -642,7 +669,7 @@ def render_live_sunday(store, week: dict[str, Any], player: dict[str, Any], *, s
     render_live_pulse(store, fresh_week, player, leaderboard, final=data_status == "FINAL")
     season: list[dict[str, Any]] = []
     if data_status == "FINAL":
-        season, _ = _weekly_recap(store, fresh_week, bundle, leaderboard)
+        season, _ = _weekly_recap(store, fresh_week, bundle, leaderboard, trophy_ids=trophy_ids, loser_ids=loser_ids)
     if fresh_week.get("refresh_status") == "running":
         st.caption("Updating live scores…")
     elif fresh_week.get("refresh_status") == "delayed":
@@ -654,14 +681,14 @@ def render_live_sunday(store, week: dict[str, Any], player: dict[str, Any], *, s
         if reveal:
             _render_lineup_reveal(fresh_week, bundle, show_summary=False, reveal=reveal)
         with st.expander("More Sunday storylines", expanded=False):
-            _storylines(bundle, leaderboard)
+            _storylines(bundle, leaderboard, trophy_ids=trophy_ids, loser_ids=loser_ids)
     if data_status == "FINAL":
         if season:
             leader = season[0]
             own = next((row for row in season if str(row.get("player_id")) == str(player.get("id"))), None)
             own_text = f"You: {_ordinal(int(own['rank']))} — {int(own['season_points'])} pts" if own else ""
             st.markdown(
-                f'<div class="card-tight"><div class="eyebrow">Season Leader</div><strong>{escape(str(leader.get("emoji") or "🏆"))} {escape(str(leader.get("nickname") or "Leader"))} — {int(leader.get("season_points") or 0)} pts</strong><div class="small">{escape(own_text)}</div></div>',
+                f'<div class="card-tight"><div class="eyebrow">Season Leader</div><strong>{escape(str(leader.get("emoji") or "🏆"))} {_badged_name_html(str(leader.get("nickname") or "Leader"), str(leader.get("player_id") or ""), trophy_ids=trophy_ids, loser_ids=loser_ids)} — {int(leader.get("season_points") or 0)} pts</strong><div class="small">{escape(own_text)}</div></div>',
                 unsafe_allow_html=True,
             )
 
@@ -721,10 +748,11 @@ def render_history(store, season: int) -> None:
     results = store.get_weekly_results(season=season)
     holiday_results = _turkey_service(store).results(season=season)
     loser_ids = _turkey_loser_badge_ids(store, season)
+    trophy_ids = _turkey_badge_ids(store, season)
     if holiday_results:
         with st.expander("🦃 Turkey Bowl — Thanksgiving", expanded=True):
             for row in sorted(holiday_results, key=lambda r: (int(r["finish_rank"]), str(r["nickname_snapshot"]).casefold())):
-                badges = (trophy_badge_html() if row.get("is_champion") else "") + (loser_badge_html() if str(row.get("player_id") or "") in loser_ids else "")
+                badges = _award_badges_html(str(row.get("player_id") or ""), trophy_ids=trophy_ids, loser_ids=loser_ids)
                 st.markdown(
                     f"<strong>{int(row['finish_rank'])}. {escape(str(row['emoji_snapshot']))} "
                     f"{escape(str(row['nickname_snapshot']))}{badges}</strong> "
@@ -745,7 +773,7 @@ def render_history(store, season: int) -> None:
             for row in rows:
                 rank = int(row.get("finish_rank") or 0)
                 st.markdown(
-                    f'<div class="history-row"><span>{_medal(rank)} {rank}. {escape(str(row.get("emoji_snapshot") or "🏈"))} {escape(str(row.get("nickname_snapshot") or "Player"))}{_award_badges_html(str(row.get("player_id") or ""), loser_ids=loser_ids)}</span><strong>{float(row.get("weekly_score") or 0):.1f}</strong></div>',
+                    f'<div class="history-row"><span>{_medal(rank)} {rank}. {escape(str(row.get("emoji_snapshot") or "🏈"))} {escape(str(row.get("nickname_snapshot") or "Player"))}{_award_badges_html(str(row.get("player_id") or ""), trophy_ids=trophy_ids, loser_ids=loser_ids)}</span><strong>{float(row.get("weekly_score") or 0):.1f}</strong></div>',
                     unsafe_allow_html=True,
                 )
             st.caption("Detailed weekly rosters are intentionally removed after the next Tuesday pool publishes.")
@@ -855,7 +883,9 @@ def _render_personal_season_story(story: dict[str, Any]) -> None:
 
 
 def render_profile(store, player: dict[str, Any], season: int, on_sign_out: Callable[[], None] | None) -> None:
-    trophy = _award_badges_html(str(player.get("id") or ""), trophy_ids=_turkey_badge_ids(store, season), loser_ids=_turkey_loser_badge_ids(store, season))
+    trophy_ids = _turkey_badge_ids(store, season)
+    loser_ids = _turkey_loser_badge_ids(store, season)
+    trophy = _award_badges_html(str(player.get("id") or ""), trophy_ids=trophy_ids, loser_ids=loser_ids)
     st.markdown(
         f"### {escape(str(player.get('emoji') or '🏈'))} "
         f"{escape(str(player.get('nickname') or 'Player'))}{trophy}",
@@ -902,7 +932,7 @@ def render_profile(store, player: dict[str, Any], season: int, on_sign_out: Call
         if winner.get("is_champion"):
             by_turkey_year.setdefault(int(winner["season"]), []).append(winner)
     for year, winners in sorted(by_turkey_year.items(), reverse=True):
-        names = " + ".join(escape(str(r["nickname_snapshot"])) for r in winners)
+        names = " + ".join(_badged_name_html(str(r["nickname_snapshot"]), str(r.get("player_id") or ""), trophy_ids=trophy_ids, loser_ids=loser_ids) for r in winners)
         st.markdown(f'<div class="card-tight"><strong>{trophy_badge_html()} {year} Turkey Bowl</strong><div class="small">{names}</div></div>', unsafe_allow_html=True)
     champions = store.get_season_champions()
     if champions:
@@ -910,8 +940,14 @@ def render_profile(store, player: dict[str, Any], season: int, on_sign_out: Call
         for row in champions:
             by_season.setdefault(int(row.get("season") or 0), []).append(row)
         for champ_season in sorted(by_season, reverse=True):
-            names = " + ".join(f"{row.get('emoji_snapshot','🏆')} {row.get('nickname_snapshot','Champion')}" for row in by_season[champ_season])
-            st.markdown(f'<div class="card-tight"><strong>🏆 {champ_season} Champion</strong><div class="small">{escape(names)}</div></div>', unsafe_allow_html=True)
+            names = " + ".join(
+                escape(str(row.get('emoji_snapshot') or '🏆')) + ' ' +
+                _badged_name_html(str(row.get('nickname_snapshot') or 'Champion'),
+                                  str(row.get('player_id') or ''),
+                                  trophy_ids=trophy_ids,
+                                  loser_ids=loser_ids)
+                for row in by_season[champ_season])
+            st.markdown(f'<div class="card-tight"><strong>🏆 {champ_season} Champion</strong><div class="small">{names}</div></div>', unsafe_allow_html=True)
     else:
         st.markdown(f'<div class="card-tight"><strong>🏆 {season} Champion</strong><div class="small">Awarded after the regular-season finale.</div></div>', unsafe_allow_html=True)
 

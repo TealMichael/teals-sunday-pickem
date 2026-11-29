@@ -138,7 +138,7 @@ def test_v102_ui_contract_final_recap_and_sunday_status_are_scoped():
     assert "_render_live_prelock_status(store, week, player)" in weekly_ui
     assert "NFL data updated" in weekly_ui
     assert "if data_status == \"FINAL\":" in gate4_ui
-    assert "_weekly_recap(store, fresh_week, bundle, leaderboard)" in gate4_ui
+    assert "_weekly_recap(store, fresh_week, bundle, leaderboard, trophy_ids=trophy_ids, loser_ids=loser_ids)" in gate4_ui
     assert "Copy recap for group chat" in gate4_ui
     assert ".sunday-status" in ui
     assert ".recap-grid" in ui

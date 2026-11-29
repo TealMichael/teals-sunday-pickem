@@ -116,7 +116,7 @@ import gate5_ui as _gate5_ui
 # Prior cumulative guard: getattr(_gate4_ui, "GATE4_UI_SCHEMA_VERSION", 0) < 9
 _reloaded_gate4_ui = False
 # Previous guard: if _reloaded_automation_recovery or getattr(_gate4_ui, "GATE4_UI_SCHEMA_VERSION", 0) < 10:
-if _reloaded_automation_recovery or getattr(_gate4_ui, "GATE4_UI_SCHEMA_VERSION", 0) < 17:
+if _reloaded_automation_recovery or getattr(_gate4_ui, "GATE4_UI_SCHEMA_VERSION", 0) < 18:
     _gate4_ui = importlib.reload(_gate4_ui)
     _reloaded_gate4_ui = True
 render_gate4_demo = _gate4_ui.render_gate4_demo
@@ -148,7 +148,7 @@ import turkey_bowl as _turkey_bowl
 if getattr(_turkey_bowl, "TURKEY_BOWL_VERSION", 0) < 3:
     _turkey_bowl = importlib.reload(_turkey_bowl)
 import turkey_bowl_ui as _turkey_bowl_ui
-if getattr(_turkey_bowl_ui, "TURKEY_BOWL_UI_SCHEMA_VERSION", 0) < 7:
+if getattr(_turkey_bowl_ui, "TURKEY_BOWL_UI_SCHEMA_VERSION", 0) < 8:
     _turkey_bowl_ui = importlib.reload(_turkey_bowl_ui)
 
 # Legacy regression marker: GATE5_UI_SCHEMA_VERSION", 0) < 4

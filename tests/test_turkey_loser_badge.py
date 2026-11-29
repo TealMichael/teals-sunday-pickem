@@ -88,3 +88,25 @@ def test_gate4_and_turkey_views_use_loser_badges_without_mutating_names():
     assert 'loser_ids=loser_ids' in gate4
     assert 'loser_badge_html' in holiday
     assert 'dict(row, nickname=' not in gate4
+
+
+def test_final_turkey_standings_embed_loser_badge_next_to_nickname():
+    """Regression: the badge was calculated but missing from the row markup."""
+    import ast
+
+    source = Path('turkey_bowl_ui.py').read_text(encoding='utf-8')
+    module = ast.parse(source)
+    live = next(node for node in module.body
+                if isinstance(node, ast.FunctionDef) and node.name == '_live_scores')
+    markup = [node.value.args[0] for node in ast.walk(live)
+              if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+              and isinstance(node.value.func, ast.Attribute)
+              and node.value.func.attr == 'markdown' and node.value.args
+              and isinstance(node.value.args[0], ast.JoinedStr)]
+    assert markup, 'Missing the final standings score row'
+    values = [elt.value.id for elt in markup[0].values
+              if isinstance(elt, ast.FormattedValue) and isinstance(elt.value, ast.Name)]
+    assert values.index('trophy') < values.index('loser')
+    assert '{trophy}{loser}{escape(you)}' in source
+    assert 'TURKEY_BOWL_UI_SCHEMA_VERSION = 8' in source
+    assert 'getattr(_turkey_bowl_ui, "TURKEY_BOWL_UI_SCHEMA_VERSION", 0) < 8:' in Path('app.py').read_text()

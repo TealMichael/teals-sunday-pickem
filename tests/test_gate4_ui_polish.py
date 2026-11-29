@@ -17,7 +17,7 @@ def test_roster_detail_renders_inline_beneath_selected_row():
     text = (ROOT / "gate4_ui.py").read_text()
     block = text.split('def _leaderboard_rows', 1)[1].split('def render_live_sunday', 1)[0]
     assert 'if detail and selected_id == row_player_id:' in block
-    assert '_render_roster_detail(row, current_player_id)' in block
+    assert '_render_roster_detail(row, current_player_id, trophy_ids=trophy_ids, loser_ids=loser_ids)' in block
     assert 'on_click=_toggle_leaderboard_detail if detail else None' in block
     assert 'st.rerun()' not in block
 

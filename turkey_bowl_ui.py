@@ -13,7 +13,7 @@ from turkey_bowl import TurkeyBowlError, TurkeyBowlService, is_locked, is_open
 from weekly import ET, POSITIONS, et_label, parse_timestamp
 
 UTC = timezone.utc
-TURKEY_BOWL_UI_SCHEMA_VERSION = 7  # Retain Turkey Bowl link below Sunday after Nov 29.
+TURKEY_BOWL_UI_SCHEMA_VERSION = 8  # Render both awards beside final Turkey Bowl names.
 
 
 def _name(row: dict) -> str:
@@ -328,7 +328,7 @@ def _live_scores(service: TurkeyBowlService, event: dict, current_player_id: str
         trophy = trophy_badge_html() if event.get("finalized_at") and int(r["rank"]) == 1 else ""
         loser = loser_badge_html() if str(r.get("player_id") or "") in loser_ids else ""
         st.markdown(
-            f"<strong>{r['rank']}. {escape(str(r['emoji']))} {escape(str(r['nickname']))}{trophy}{escape(you)}</strong> — {r['score']:.1f} pts",
+            f"<strong>{r['rank']}. {escape(str(r['emoji']))} {escape(str(r['nickname']))}{trophy}{loser}{escape(you)}</strong> — {r['score']:.1f} pts",
             unsafe_allow_html=True,
         )
         with st.expander(f"{r['nickname']} starting five", expanded=False):
