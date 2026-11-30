@@ -250,8 +250,16 @@ def test_inflight_current_week_lookup_cannot_repopulate_old_alias():
 
 class FreshConsumerStore:
     def __init__(self):
+        self.client = SimpleNamespace(table=self._special_table)
         self.calls = []
         self.scores = []
+
+    def _special_table(self, name):
+        assert name == "special_results"
+        query = SimpleNamespace()
+        query.select = query.eq = query.order = lambda *a, **kw: query
+        query.execute = lambda: SimpleNamespace(data=[])
+        return query
 
     def get_week_public_bundle(self, week_id, *, ttl_seconds=8.0, fresh=False):
         self.calls.append((week_id, fresh))

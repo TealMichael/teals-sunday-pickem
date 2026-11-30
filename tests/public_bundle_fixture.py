@@ -6,6 +6,7 @@ import json
 import random
 from threading import Event, RLock, get_ident
 from time import sleep
+from types import SimpleNamespace
 
 from postgrest.exceptions import APIError
 from espn_performance_fixture import Store, Query as BaseQuery, fixture, WEEK
@@ -67,6 +68,8 @@ class BenchStore(Store):
             opens_at='2026-10-20T10:00:00+00:00',last_data_refresh_at=NOW.isoformat(),is_demo=False)
         self.tables['players']=[]; self.tables['lineups']=[]; self.tables['lineup_picks']=[]
         self.tables['weekly_results']=[]; self.tables['app_meta']=[]
+        self.tables['special_results']=[]
+        self.client=SimpleNamespace(table=self._table)
         for i in range(count):
             self.tables['players'].append({'id':f'p{i}','nickname':f'Synthetic {i:02}','emoji':'🏈',
                 'pin_hash':'NEVER-PUBLIC','pin_salt':'NEVER-PUBLIC'})

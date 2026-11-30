@@ -99,5 +99,5 @@ def test_badges_cover_all_main_player_name_surfaces_without_mutating_sunday_data
         assert required in UI, required
     assert 'dict(row, nickname=' not in UI
     assert (ROOT / "gate4.py").is_file()  # Shared Sunday scorer stays separate.
-    assert 'GATE4_UI_SCHEMA_VERSION = 18' in UI
-    assert 'getattr(_gate4_ui, "GATE4_UI_SCHEMA_VERSION", 0) < 18:' in (ROOT / "app.py").read_text()
+    assert 'GATE4_UI_SCHEMA_VERSION = 19' in UI
+    assert 'getattr(_gate4_ui, "GATE4_UI_SCHEMA_VERSION", 0) < 19:' in (ROOT / "app.py").read_text()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 from clock_broadcast import build_clock_snapshot, new_clock_token
 
@@ -82,6 +83,33 @@ def test_clock_token_generation_only_returns_hash_for_storage():
 class FakeClockStore:
     def __init__(self):
         self.snapshot = None
+        self.special_results = []
+        self.special_reads = []
+        self.client = SimpleNamespace(table=self._special_table)
+
+    def _special_table(self, name):
+        assert name == "special_results"
+        store = self
+
+        class Query:
+            def select(self, fields):
+                assert fields == "*"
+                return self
+
+            def eq(self, field, value):
+                assert field == "season"
+                self.season = value
+                return self
+
+            def order(self, *args, **kwargs):
+                return self
+
+            def execute(self):
+                store.special_reads.append(self.season)
+                return SimpleNamespace(data=[dict(row) for row in store.special_results
+                                             if row["season"] == self.season])
+
+        return Query()
 
     def get_week_public_bundle(self, week_id, ttl_seconds=8.0, fresh=False):
         return {

@@ -30,20 +30,16 @@ from gate4 import (
     build_weekly_leaderboard,
     profile_stats,
 )
+from season_results import season_results_with_turkey as _season_results_with_turkey
 from validation import validate_single_emoji
 from weekly import parse_timestamp, week_phase
 
-GATE4_UI_SCHEMA_VERSION = 18
+GATE4_UI_SCHEMA_VERSION = 19
 
 
 def _turkey_service(store):
     from turkey_bowl import TurkeyBowlService
     return TurkeyBowlService(store)
-
-
-def _season_results_with_turkey(store, season: int) -> list[dict[str, Any]]:
-    """Only season-facing views combine awards; Sunday social statistics stay Sunday-only."""
-    return store.get_weekly_results(season=season) + _turkey_service(store).results(season=season)
 
 
 def _turkey_badge_ids(store, season: int) -> set[str]:
@@ -461,7 +457,7 @@ button.addEventListener("click", copyText);
 def _weekly_recap(store, week: dict[str, Any], bundle: dict[str, Any], leaderboard: list[dict[str, Any]], *, trophy_ids: set[str] | None = None, loser_ids: set[str] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     season_results = store.get_weekly_results(season=int(week.get("season") or NFL_SEASON))
     season = add_zero_point_players(build_season_standings(
-        season_results + _turkey_service(store).results(season=int(week.get("season") or NFL_SEASON))
+        _season_results_with_turkey(store, int(week.get("season") or NFL_SEASON), weekly_results=season_results)
     ), store.get_registered_players())
     recap = build_weekly_recap(
         bundle,
@@ -894,7 +890,7 @@ def render_profile(store, player: dict[str, Any], season: int, on_sign_out: Call
     # One cached archive read supplies both personal totals and full-group
     # historical ranks. Never read current lineups or run NFL provider requests.
     archived = store.get_weekly_results(season=season)
-    combined = archived + _turkey_service(store).results(season=season)
+    combined = _season_results_with_turkey(store, season, weekly_results=archived)
     player_id = str(player["id"])
     own_sundays = [row for row in archived if str(row.get("player_id")) == player_id]
     own_results = [row for row in combined if str(row.get("player_id")) == player_id]

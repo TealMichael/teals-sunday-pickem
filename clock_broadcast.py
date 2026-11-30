@@ -1,16 +1,20 @@
 from __future__ import annotations
 
-COORDINATED_CLOCK_VERSION = 1
+COORDINATED_CLOCK_VERSION = 2
 
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import hashlib
+import logging
 import secrets
 from typing import Any, Mapping
 
 from config import LIVE_GAME_STALE_MINUTES
 from gate4 import add_zero_point_players, build_season_standings, build_storylines, build_weekly_leaderboard
 from weekly import parse_timestamp
+from season_results import season_results_with_turkey
+
+logger = logging.getLogger(__name__)
 
 UTC = timezone.utc
 ET = ZoneInfo("America/New_York")
@@ -605,7 +609,7 @@ def build_clock_snapshot(store, week: dict[str, Any], *, now: datetime | None = 
         previous_score = score
 
     story = build_storylines(bundle, [row for row in leaderboard if row.get("lineup_id")])
-    results = store.get_weekly_results(season=int(week.get("season") or 0))
+    results = season_results_with_turkey(store, int(week.get("season") or 0))
     season = add_zero_point_players(build_season_standings(results), registered_players)
     pool = list(bundle.get("pool") or [])
     stats_rows = store.get_player_week_stats(week_id, [str(row.get("id")) for row in pool if row.get("id")])
@@ -714,7 +718,9 @@ def refresh_clock_snapshot(
         else:
             store.upsert_clock_snapshot(str(week["id"]), payload)
         return payload
-    except Exception:
-        # Clock broadcasting is intentionally optional and may never take the
-        # player app or NFL automation down if migration/setup is incomplete.
+    except Exception as exc:
+        # Keep the last good snapshot and never break the player app. Log only
+        # the exception class, not raw provider errors that may contain secrets.
+        logger.warning("Clock snapshot refresh failed for week %s (%s)",
+                       week.get("id"), type(exc).__name__)
         return None
