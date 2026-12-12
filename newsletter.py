@@ -4,10 +4,12 @@ from collections import Counter
 from math import ceil
 from typing import Any
 
-from gate4 import build_season_standings
+from gate4 import add_zero_point_players, build_season_standings
+from season_results import season_results_with_turkey
 from weekly import POSITIONS
 
-NEWSLETTER_LOGIC_SCHEMA_VERSION = 2
+NEWSLETTER_LOGIC_SCHEMA_VERSION = 3
+# Previous release: NEWSLETTER_LOGIC_SCHEMA_VERSION = 2
 
 
 def _score(row: dict[str, Any]) -> float:
@@ -103,9 +105,12 @@ def compact_final_standings(results: list[dict[str, Any]]) -> str:
     )
 
 
-def compact_season_top_five(season_results: list[dict[str, Any]]) -> str:
+def compact_season_top_five(
+    season_results: list[dict[str, Any]],
+    registered_players: list[dict[str, Any]] | None = None,
+) -> str:
     """Return only the five leading season entries, using the app's standings order."""
-    season = build_season_standings(season_results)
+    season = add_zero_point_players(build_season_standings(season_results), registered_players or [])
     top_five = season[:5]
     if not top_five:
         return ""
@@ -175,6 +180,7 @@ def commissioner_story(
     previous_week_results = [
         row for row in season_results
         if int(row.get("nfl_week") or 0) == week_num - 1
+        and not row.get("is_special_event")
     ]
     if week_num > 1 and any(
         int(row.get("finish_rank") or 0) == 1
@@ -186,10 +192,14 @@ def commissioner_story(
     ):
         return f"{champion_name} made it back-to-back weekly wins with {champion_score:.1f} points."
 
-    current_season = build_season_standings(season_results)
-    previous_season = build_season_standings(
-        [row for row in season_results if int(row.get("nfl_week") or 0) < week_num]
-    )
+    # Thanksgiving is a separate round before the Sunday of the same NFL week.
+    # Exclude future rounds, but include the holiday in the pre-Sunday baseline.
+    through_sunday = [row for row in season_results if int(row.get("nfl_week") or 0) <= week_num]
+    current_season = build_season_standings(through_sunday)
+    previous_season = build_season_standings([
+        row for row in through_sunday
+        if int(row.get("nfl_week") or 0) < week_num or row.get("is_special_event")
+    ])
 
     # A new leader is more interesting than a routine winning score.
     if week_num > 1 and current_season and previous_season:
@@ -254,6 +264,7 @@ def build_tuesday_newsletter(
     season_results: list[dict[str, Any]],
     next_week: dict[str, Any] | None,
     lineup_url: str,
+    registered_players: list[dict[str, Any]] | None = None,
 ) -> str:
     """Build the editable, copy/paste Tuesday text newsletter."""
     week_num = int(final_week.get("nfl_week") or 0)
@@ -272,7 +283,10 @@ def build_tuesday_newsletter(
     if standings:
         lines.append(f"🏆 Week {week_num}: {standings}")
 
-    season_top_five = compact_season_top_five(season_results)
+    season_top_five = compact_season_top_five(
+        [row for row in season_results if int(row.get("nfl_week") or 0) <= week_num],
+        registered_players,
+    )
     if season_top_five:
         lines.append("📈 Season Top 5: " + season_top_five)
 
@@ -315,10 +329,15 @@ def load_newsletter_data(store, current_week: dict[str, Any]) -> dict[str, Any] 
     perfect = perfect_lineup(pool)
 
     next_week = current_week if int(current_week.get("nfl_week") or 0) > finalized_week_num else None
+    # The latest finalized Sunday (and its weekly leaderboard) must come only
+    # from Sunday archives; holiday awards contribute to the season board only.
+    combined = season_results_with_turkey(store, season, weekly_results=all_results)
+    season_results = [row for row in combined if int(row.get("nfl_week") or 0) <= finalized_week_num]
     return {
         "final_week": final_week,
         "final_results": final_results,
-        "season_results": all_results,
+        "season_results": season_results,
+        "registered_players": store.get_registered_players(),
         "perfect": perfect,
         "next_week": next_week,
     }

@@ -25,14 +25,16 @@ from gate5 import (
 from weekly import POSITIONS, et_label, parse_timestamp
 from gate6_ui import render_launch_readiness
 import newsletter as _newsletter
-if getattr(_newsletter, "NEWSLETTER_LOGIC_SCHEMA_VERSION", 0) < 2:
+# Previous guard: getattr(_newsletter, "NEWSLETTER_LOGIC_SCHEMA_VERSION", 0) < 2
+if getattr(_newsletter, "NEWSLETTER_LOGIC_SCHEMA_VERSION", 0) < 3:
     _newsletter = importlib.reload(_newsletter)
 build_tuesday_newsletter = _newsletter.build_tuesday_newsletter
 load_newsletter_data = _newsletter.load_newsletter_data
 sms_segment_estimate = _newsletter.sms_segment_estimate
 
 UTC = timezone.utc
-GATE5_UI_SCHEMA_VERSION = 15
+GATE5_UI_SCHEMA_VERSION = 16
+# Previous release: GATE5_UI_SCHEMA_VERSION = 15
 # Previous release: GATE5_UI_SCHEMA_VERSION = 13
 # Previous release: GATE5_UI_SCHEMA_VERSION = 12
 # Previous release: GATE5_UI_SCHEMA_VERSION = 10
@@ -1127,7 +1129,10 @@ def _newsletter_source_fingerprint(data: dict[str, Any], lineup_url: str) -> str
     season_results = [
         (
             int(row.get("nfl_week") or 0),
+            bool(row.get("is_special_event")),
+            str(row.get("event_id") or row.get("week_id") or ""),
             str(row.get("player_id") or ""),
+            str(row.get("nickname_snapshot") or ""),
             int(row.get("finish_rank") or 0),
             float(row.get("weekly_score") or 0),
             int(row.get("season_points") or 0),
@@ -1135,7 +1140,11 @@ def _newsletter_source_fingerprint(data: dict[str, Any], lineup_url: str) -> str
         for row in data.get("season_results") or []
     ]
     raw = repr((
+        _newsletter.NEWSLETTER_LOGIC_SCHEMA_VERSION,
         data.get("final_week", {}).get("id"),
+        (data.get("next_week") or {}).get("nfl_week"),
+        sorted((str(row.get("id") or ""), str(row.get("nickname") or ""))
+               for row in data.get("registered_players") or []),
         final_results,
         perfect,
         season_results,
@@ -1148,7 +1157,11 @@ def _render_newsletter(store, current_week: dict[str, Any]) -> None:
     st.markdown("#### Tuesday Text Newsletter")
     st.caption("Builds a short copy/paste message from finalized Pick'em data. No phone numbers are stored and nothing is sent automatically.")
 
-    data = load_newsletter_data(store, current_week)
+    try:
+        data = load_newsletter_data(store, current_week)
+    except Exception:
+        st.error("Could not load complete finalized standings. Refresh and try again before sending the newsletter.")
+        return
     if not data:
         st.info("No finalized weekly results are available yet. This tool will populate after Monday finalization.")
         return
@@ -1212,6 +1225,7 @@ def _render_newsletter(store, current_week: dict[str, Any]) -> None:
         final_results=data["final_results"],
         perfect=data["perfect"],
         season_results=data["season_results"],
+        registered_players=data["registered_players"],
         next_week=next_week,
         lineup_url=lineup_url,
     )

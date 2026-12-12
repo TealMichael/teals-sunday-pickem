@@ -22,7 +22,7 @@ import config as _config
 # Previous performance guard: getattr(_config, "APP_BUILD_VERSION", "") != "1.0.11-performance2"
 # Previous performance guard: getattr(_config, "APP_BUILD_VERSION", "") != "1.0.12-performance3"
 # Previous performance guard: getattr(_config, "APP_BUILD_VERSION", "") != "1.0.13-performance4"
-if getattr(_config, "APP_BUILD_VERSION", "") != "1.0.20-clock-season-results":
+if getattr(_config, "APP_BUILD_VERSION", "") != "1.0.21-season-consistency":
     _config = importlib.reload(_config)
 from config import (
     APP_BUILD_VERSION,
@@ -156,7 +156,8 @@ if getattr(_turkey_bowl_ui, "TURKEY_BOWL_UI_SCHEMA_VERSION", 0) < 8:
 # Prior Gate 5 warm-reload marker: getattr(_gate5_ui, "GATE5_UI_SCHEMA_VERSION", 0) < 8
 # Historical guard: getattr(_gate5_ui, "GATE5_UI_SCHEMA_VERSION", 0) < 9
 # Previous release guard: getattr(_gate5_ui, "GATE5_UI_SCHEMA_VERSION", 0) < 10
-if _reloaded_nfl_sync or getattr(_gate5_ui, "GATE5_UI_SCHEMA_VERSION", 0) < 15:
+# Previous guard: getattr(_gate5_ui, "GATE5_UI_SCHEMA_VERSION", 0) < 15
+if _reloaded_nfl_sync or getattr(_gate5_ui, "GATE5_UI_SCHEMA_VERSION", 0) < 16:
     _gate5_ui = importlib.reload(_gate5_ui)
 render_commissioner_dashboard = _gate5_ui.render_commissioner_dashboard
 
