@@ -34,7 +34,7 @@ from season_results import season_results_with_turkey as _season_results_with_tu
 from validation import validate_single_emoji
 from weekly import parse_timestamp, week_phase
 
-GATE4_UI_SCHEMA_VERSION = 19
+GATE4_UI_SCHEMA_VERSION = 20
 
 
 def _turkey_service(store):
@@ -57,6 +57,17 @@ def _turkey_badge_ids(store, season: int) -> set[str]:
     return service.next_season_champions(season)
 
 
+def _special_badge_ids(store, season: int):
+    from christmas_badges import SpecialTrophyIds
+    from christmas_bowl import christmas_award_ids
+    if season not in (2026, 2027):
+        return SpecialTrophyIds(_turkey_badge_ids(store, season))
+    rows = _turkey_service(store).results(season=2026, all_events=True)
+    turkey = {str(r["player_id"]) for r in rows if r.get("event_type", "turkey_bowl") == "turkey_bowl" and r.get("is_champion")}
+    tree, coal = christmas_award_ids(r for r in rows if r.get("event_type") == "christmas_bowl")
+    return SpecialTrophyIds(turkey, tree, coal)
+
+
 def _turkey_loser_badge_ids(store, season: int) -> set[str]:
     if season != 2026:
         return set()
@@ -69,6 +80,9 @@ def _award_badges_html(player_id: str, *, trophy_ids: set[str] | None = None, lo
         badges.append(trophy_badge_html())
     if player_id in (loser_ids or set()):
         badges.append(loser_badge_html())
+    if hasattr(trophy_ids, "tree"):
+        from christmas_badges import christmas_badges_for
+        badges.extend(christmas_badges_for(player_id, trophy_ids))
     return ''.join(badges)
 
 
@@ -78,7 +92,10 @@ def _award_badges_markdown(player_id: str, *, trophy_ids: set[str] | None = None
         badges.append(trophy_badge_markdown())
     if player_id in (loser_ids or set()):
         badges.append(loser_badge_markdown())
-    return (' ' + ' '.join(badges)) if badges else ''
+    if hasattr(trophy_ids, "tree"):
+        from christmas_badges import christmas_badges_for
+        badges.extend(christmas_badges_for(player_id, trophy_ids, markdown=True))
+    return (' ' + ' '.join(badges)) if badges else '' 
 
 
 def _badged_name_html(nickname: str, player_id: str, *, trophy_ids: set[str] | None = None, loser_ids: set[str] | None = None) -> str:
@@ -641,7 +658,7 @@ def render_live_sunday(store, week: dict[str, Any], player: dict[str, Any], *, s
     bundle = store.get_week_public_bundle(str(fresh_week["id"]))
     leaderboard = build_weekly_leaderboard(bundle)
     season = int(week.get("season") or NFL_SEASON)
-    trophy_ids = _turkey_badge_ids(store, season)
+    trophy_ids = _special_badge_ids(store, season)
     loser_ids = _turkey_loser_badge_ids(store, season)
     # The trophy is a visual label in standings, not a mutation of player names
     # passed to the recap, reactions, or other Sunday features.
@@ -732,9 +749,9 @@ def render_leaderboards(store, week: dict[str, Any], player: dict[str, Any], pha
     standings = add_zero_point_players(build_season_standings(results), store.get_registered_players())
     if not results:
         st.caption("Season points begin after Week 1 becomes FINAL on Monday.")
-    _render_season_rows(standings, str(player.get("id")), trophy_ids=_turkey_badge_ids(store, season), loser_ids=_turkey_loser_badge_ids(store, season))
+    _render_season_rows(standings, str(player.get("id")), trophy_ids=_special_badge_ids(store, season), loser_ids=_turkey_loser_badge_ids(store, season))
     if any(r.get("is_special_event") for r in results):
-        st.caption("🦃 Turkey Bowl results count as one additional full season-points round.")
+        st.caption("Holiday bowls each count as one additional full season-points round.")
     with st.expander("ⓘ How season points work"):
         st.write("1st 12 • 2nd 9 • 3rd 7 • 4th 6 • 5th 5 • 6th 4 • 7th 3 • 8th 2 • 9th 1 • 10th+ 0")
         st.caption("Ties receive the full points for that rank; the next rank skips appropriately.")
@@ -744,7 +761,7 @@ def render_history(store, season: int) -> None:
     results = store.get_weekly_results(season=season)
     holiday_results = _turkey_service(store).results(season=season)
     loser_ids = _turkey_loser_badge_ids(store, season)
-    trophy_ids = _turkey_badge_ids(store, season)
+    trophy_ids = _special_badge_ids(store, season)
     if holiday_results:
         with st.expander("🦃 Turkey Bowl — Thanksgiving", expanded=True):
             for row in sorted(holiday_results, key=lambda r: (int(r["finish_rank"]), str(r["nickname_snapshot"]).casefold())):
@@ -756,8 +773,16 @@ def render_history(store, season: int) -> None:
                     unsafe_allow_html=True,
                 )
             st.caption("An extra full season-points round, separate from Sunday Week 12.")
+    from christmas_bowl import ChristmasBowlService
+    christmas_results = ChristmasBowlService(store).results(season=season)
+    if christmas_results:
+        with st.expander("🎄 Christmas Bowl — Christmas Day", expanded=True):
+            for row in christmas_results:
+                name = _badged_name_html(row["nickname_snapshot"], str(row["player_id"]), trophy_ids=trophy_ids, loser_ids=loser_ids)
+                st.markdown(f"<strong>{row['finish_rank']}. {name}</strong> — {float(row['weekly_score']):.1f} pts", unsafe_allow_html=True)
+            st.caption("A separate full season-points round from Sunday Week 16.")
     if not results:
-        if not holiday_results:
+        if not holiday_results and not christmas_results:
             st.info("Your first finalized Sunday will appear here Monday morning.")
         return
     by_week: dict[int, list[dict[str, Any]]] = {}
@@ -879,7 +904,7 @@ def _render_personal_season_story(story: dict[str, Any]) -> None:
 
 
 def render_profile(store, player: dict[str, Any], season: int, on_sign_out: Callable[[], None] | None) -> None:
-    trophy_ids = _turkey_badge_ids(store, season)
+    trophy_ids = _special_badge_ids(store, season)
     loser_ids = _turkey_loser_badge_ids(store, season)
     trophy = _award_badges_html(str(player.get("id") or ""), trophy_ids=trophy_ids, loser_ids=loser_ids)
     st.markdown(
@@ -930,6 +955,13 @@ def render_profile(store, player: dict[str, Any], season: int, on_sign_out: Call
     for year, winners in sorted(by_turkey_year.items(), reverse=True):
         names = " + ".join(_badged_name_html(str(r["nickname_snapshot"]), str(r.get("player_id") or ""), trophy_ids=trophy_ids, loser_ids=loser_ids) for r in winners)
         st.markdown(f'<div class="card-tight"><strong>{trophy_badge_html()} {year} Turkey Bowl</strong><div class="small">{names}</div></div>', unsafe_allow_html=True)
+    from christmas_bowl import ChristmasBowlService
+    from christmas_badges import christmas_badge
+    christmas_winners = [r for r in ChristmasBowlService(store).results() if r.get("is_champion")]
+    for year in sorted({int(r["season"]) for r in christmas_winners}, reverse=True):
+        winners = [r for r in christmas_winners if int(r["season"]) == year]
+        names = " + ".join(_badged_name_html(r["nickname_snapshot"], str(r["player_id"]), trophy_ids=trophy_ids, loser_ids=loser_ids) for r in winners)
+        st.markdown(f'<div class="card-tight"><strong>{christmas_badge("tree")} {year} Christmas Bowl</strong><div class="small">{names}</div></div>', unsafe_allow_html=True)
     champions = store.get_season_champions()
     if champions:
         by_season: dict[int, list[dict[str, Any]]] = {}

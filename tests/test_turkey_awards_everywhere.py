@@ -90,7 +90,7 @@ def test_badges_cover_all_main_player_name_surfaces_without_mutating_sunday_data
     for required in (
         'trophy_ids=trophy_ids, loser_ids=loser_ids',
         '_leaderboard_rows(leaderboard, str(player["id"]), detail=True, trophy_ids=trophy_ids, loser_ids=loser_ids)',
-        '_render_season_rows(standings, str(player.get("id")), trophy_ids=_turkey_badge_ids(store, season), loser_ids=_turkey_loser_badge_ids(store, season))',
+        '_render_season_rows(standings, str(player.get("id")), trophy_ids=_special_badge_ids(store, season), loser_ids=_turkey_loser_badge_ids(store, season))',
         '_render_roster_detail(row, current_player_id, trophy_ids=trophy_ids, loser_ids=loser_ids)',
         '_storylines(bundle, leaderboard, trophy_ids=trophy_ids, loser_ids=loser_ids)',
         '_weekly_recap(store, fresh_week, bundle, leaderboard, trophy_ids=trophy_ids, loser_ids=loser_ids)',
@@ -99,5 +99,5 @@ def test_badges_cover_all_main_player_name_surfaces_without_mutating_sunday_data
         assert required in UI, required
     assert 'dict(row, nickname=' not in UI
     assert (ROOT / "gate4.py").is_file()  # Shared Sunday scorer stays separate.
-    assert 'GATE4_UI_SCHEMA_VERSION = 19' in UI
-    assert 'getattr(_gate4_ui, "GATE4_UI_SCHEMA_VERSION", 0) < 19:' in (ROOT / "app.py").read_text()
+    assert 'GATE4_UI_SCHEMA_VERSION = 20' in UI
+    assert 'getattr(_gate4_ui, "GATE4_UI_SCHEMA_VERSION", 0) < 20:' in (ROOT / "app.py").read_text()

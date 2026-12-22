@@ -19,7 +19,7 @@ from weekly import POSITIONS, parse_timestamp
 
 UTC = timezone.utc
 ET = ZoneInfo("America/New_York")
-TURKEY_BOWL_VERSION = 3
+TURKEY_BOWL_VERSION = 5
 EVENT_TYPE = "turkey_bowl"
 EXPECTED_2026 = {frozenset(("CHI", "DET")), frozenset(("PHI", "DAL")), frozenset(("KC", "BUF"))}
 
@@ -131,6 +131,9 @@ def rank_thanksgiving_pool(players: dict[str, list[dict]], stats: list[dict], ga
 
 
 class TurkeyBowlService:
+    event_type = EVENT_TYPE
+    eligible_games = staticmethod(thanksgiving_games)
+
     def __init__(self, store):
         self.store = store
 
@@ -139,11 +142,11 @@ class TurkeyBowlService:
 
     def event(self, season: int = 2026) -> dict | None:
         rows = (self.table("special_events").select("*")
-                .eq("event_type", EVENT_TYPE).eq("season", int(season)).limit(1).execute().data or [])
+                .eq("event_type", self.event_type).eq("season", int(season)).limit(1).execute().data or [])
         return dict(rows[0]) if rows else None
 
     def events(self) -> list[dict]:
-        return list(self.table("special_events").select("*").eq("event_type", EVENT_TYPE).order("season", desc=True).execute().data or [])
+        return list(self.table("special_events").select("*").eq("event_type", self.event_type).order("season", desc=True).execute().data or [])
 
     def games(self, event_id: str) -> list[dict]:
         return list(self.table("special_games").select("*").eq("event_id", str(event_id)).order("kickoff_at").execute().data or [])
@@ -225,12 +228,13 @@ class TurkeyBowlService:
     def leaderboard(self, event: dict) -> list[dict]:
         return build_weekly_leaderboard(self.public_bundle(event))
 
-    def results(self, *, season: int | None = None) -> list[dict]:
+    def results(self, *, season: int | None = None, all_events: bool = False) -> list[dict]:
         query = self.table("special_results").select("*")
         if season is not None:
             query = query.eq("season", int(season))
         rows = list(query.order("season", desc=True).order("finish_rank").execute().data or [])
-        return [dict(r, is_special_event=True) for r in rows]
+        return [dict(r, is_special_event=True) for r in rows
+                if all_events or r.get("event_type", EVENT_TYPE) == self.event_type]
 
     def next_season_champions(self, season: int) -> set[str]:
         """Winner from the previous Thanksgiving wears a badge this season."""
@@ -248,10 +252,10 @@ class TurkeyBowlService:
         nflverse = nflverse or NFLverseProvider()
         try:
             schedule = nflverse.schedule_games(int(event["season"]), int(event["nfl_week"]))
-            games = thanksgiving_games(event, schedule)
+            games = self.eligible_games(event, schedule)
         except Exception:
             espn = espn or ESPNProvider()
-            games = thanksgiving_games(event, espn.normalize_games(espn.scoreboard(int(event["season"]), int(event["nfl_week"]))))
+            games = self.eligible_games(event, espn.normalize_games(espn.scoreboard(int(event["season"]), int(event["nfl_week"]))))
         eid = str(event["id"])
         existing = {str(g["provider_event_id"]): g for g in self.games(eid)}
         payload = []
@@ -324,6 +328,20 @@ class TurkeyBowlService:
                     changes += 1
         return changes
 
+    def scoring_schedule(self, event, previous, *, espn, nflverse=None):
+        """Turkey's existing schedule fallback; Christmas can use verified saved IDs."""
+        try:
+            nflverse = nflverse or NFLverseProvider()
+            return self.eligible_games(event, nflverse.schedule_games(int(event["season"]), int(event["nfl_week"])))
+        except Exception:
+            return self.eligible_games(event, espn.normalize_games(espn.scoreboard(int(event["season"]), int(event["nfl_week"]))))
+
+    def reconcile_final_scores(self, event):
+        return False
+
+    def validate_scoring_summary(self, game, summary, observed):
+        """Optional event-specific validation, Turkey behavior unchanged."""
+
     def refresh_scores(self, event: dict, *, espn=None, nflverse=None) -> dict:
         if not is_locked(event) or not event.get("published_at") or event.get("finalized_at"):
             return {"scored": 0, "reason": "not active"}
@@ -332,15 +350,8 @@ class TurkeyBowlService:
         previous = self.games(eid)
         if len(previous) != 3:
             raise TurkeyBowlError("Three verified Thanksgiving games are required before scoring.")
-        # The legacy ESPN site scoreboard can be blocked on cloud runners.
-        # Sunday already uses nflverse as its durable schedule authority; keep
-        # the same fallback architecture here and use CDN summaries for LIVE
-        # quarter/FINAL state and actual fantasy scoring.
-        try:
-            nflverse = nflverse or NFLverseProvider()
-            scoreboard = thanksgiving_games(event, nflverse.schedule_games(int(event["season"]), int(event["nfl_week"])))
-        except Exception:
-            scoreboard = thanksgiving_games(event, espn.normalize_games(espn.scoreboard(int(event["season"]), int(event["nfl_week"]))))
+        scoreboard = self.scoring_schedule(event, previous, espn=espn, nflverse=nflverse)
+        reconcile = self.reconcile_final_scores(event)
         by_event = {str(g["provider_event_id"]): g for g in scoreboard}
         pool = self.pool(eid)
         new_games = []
@@ -360,7 +371,7 @@ class TurkeyBowlService:
             if status in {"LIVE", "FINAL"}:
                 team_set = {normalize_team(game["home_team"]), normalize_team(game["away_team"])}
                 match = [p for p in pool if normalize_team(p["team_abbr"]) in team_set]
-                need_box = any(p.get("score_status") != "FINAL" or not p.get("score_updated_at") for p in match)
+                need_box = reconcile or any(p.get("score_status") != "FINAL" or not p.get("score_updated_at") for p in match)
                 if need_box:
                     try:
                         summary = espn.summary(str(game["provider_event_id"]))
@@ -368,6 +379,16 @@ class TurkeyBowlService:
                         # that may still report LIVE after the final whistle.
                         summary_status = ESPNProvider.summary_game_state(summary)
                         observed = str(summary_status.get("game_status") or "")
+                        # Christmas requires the actual CDN final marker, not an
+                        # elapsed-time estimate from the schedule file.
+                        self.validate_scoring_summary(game, summary, observed)
+                        if self.event_type == "christmas_bowl":
+                            if observed == "SCHEDULED" and game["game_status"] == "SCHEDULED":
+                                status = "SCHEDULED"
+                            if observed not in {"LIVE", "FINAL"}:
+                                raise TurkeyBowlError("Christmas game has no verified live/final box score.")
+                            if status == "FINAL" and observed != "FINAL":
+                                raise TurkeyBowlError("Christmas final box score is not yet verified.")
                         if observed == "FINAL" or (observed == "LIVE" and status != "FINAL"):
                             status = observed
                         source = dict(source, **{k: v for k, v in summary_status.items() if v is not None})
@@ -388,7 +409,7 @@ class TurkeyBowlService:
                                     self.table("special_pool").update({"score_status": "FINAL"})\
                                         .eq("id", str(player["id"])).execute()
                                 continue
-                            if player.get("score_status") == "FINAL" and player.get("score_updated_at"):
+                            if not reconcile and player.get("score_status") == "FINAL" and player.get("score_updated_at"):
                                 continue
                             stats = (entry or {}).get("stats") or {}
                             calc = score_stat_line(stats, str(player["position"]))
@@ -405,7 +426,7 @@ class TurkeyBowlService:
                     except Exception as exc:
                         errors.append(f"Box score {game['provider_event_id']}: {type(exc).__name__}")
                         # A failed summary must not let a game be considered final.
-                        if status == "FINAL":
+                        if status == "FINAL" and not (self.event_type == "christmas_bowl" and game["game_status"] == "FINAL"):
                             status = "LIVE"
             new_games.append({
                 "event_id": eid, "provider_event_id": str(game["provider_event_id"]),
@@ -420,8 +441,22 @@ class TurkeyBowlService:
             })
         if new_games:
             self.table("special_games").upsert(new_games, on_conflict="event_id,provider_event_id").execute()
-        self.table("special_events").update({"refreshed_at": datetime.now(UTC).isoformat()}).eq("id", eid).execute()
+        if not errors or self.event_type == EVENT_TYPE:
+            self.table("special_events").update({"refreshed_at": datetime.now(UTC).isoformat()}).eq("id", eid).execute()
         return {"scored": scored, "game_statuses": [g["game_status"] for g in new_games], "errors": errors}
+
+    @staticmethod
+    def award_rows(event, leaderboard):
+        """One source of truth for holiday award payloads."""
+        stamp = str(event.get("finalized_at") or datetime.now(UTC).isoformat())
+        return [{
+            "event_id": str(event["id"]), "season": int(event["season"]),
+            "nfl_week": int(event["nfl_week"]), "player_id": str(row["player_id"]),
+            "nickname_snapshot": row["nickname"], "emoji_snapshot": row["emoji"],
+            "weekly_score": float(row["score"]), "finish_rank": int(row["rank"]),
+            "season_points": season_points_for_rank(int(row["rank"])),
+            "is_champion": int(row["rank"]) == 1, "finalized_at": stamp,
+        } for row in leaderboard]
 
     def archive(self, event: dict) -> dict:
         """Idempotent full-round awards. Corrections re-upsert same event/player.
@@ -442,15 +477,10 @@ class TurkeyBowlService:
         if any(p.get("score_status") != "FINAL" or not p.get("score_updated_at") for p in pool):
             raise TurkeyBowlError("Some Thanksgiving player scores are not FINAL; retry the refresh.")
         leaderboard = self.leaderboard(event)
-        stamp = str(event.get("finalized_at") or datetime.now(UTC).isoformat())
-        awards = [{
-            "event_id": str(event["id"]), "season": int(event["season"]),
-            "nfl_week": int(event["nfl_week"]), "player_id": str(row["player_id"]),
-            "nickname_snapshot": row["nickname"], "emoji_snapshot": row["emoji"],
-            "weekly_score": float(row["score"]), "finish_rank": int(row["rank"]),
-            "season_points": season_points_for_rank(int(row["rank"])),
-            "is_champion": int(row["rank"]) == 1, "finalized_at": stamp,
-        } for row in leaderboard]
+        awards = self.award_rows(event, leaderboard)
+        stamp = str(awards[0]["finalized_at"] if awards else event.get("finalized_at") or datetime.now(UTC).isoformat())
+        if self.event_type != EVENT_TYPE:
+            return self.archive_special(event, awards, leaderboard)
         if awards:
             self.table("special_results").upsert(awards, on_conflict="event_id,player_id").execute()
         loser_ids: list[str] = []
@@ -492,17 +522,17 @@ class TurkeyBowlService:
             self.archive(event)  # Recalculate season totals with same unique event/player rows.
 
 
-def run_auto(store, *, now: datetime | None = None) -> dict:
+def run_auto(store, *, now: datetime | None = None, service=None, event=None, allow_late=False) -> dict:
     """Safe, repeatable holiday worker; no Sunday refresh protocol changes."""
     now = now or datetime.now(UTC)
-    service = TurkeyBowlService(store)
+    service = service or TurkeyBowlService(store)
     # Only a seeded active season is touched. Other dates and years are no-ops.
-    event = service.event(now.astimezone(ET).year)
+    event = event or service.event(now.astimezone(ET).year)
     if not event:
         return {"status": "no configured Turkey Bowl"}
     opening = parse_timestamp(event["opens_at"])
     lock = parse_timestamp(event["locks_at"])
-    if now < opening or now > lock + timedelta(days=5):
+    if now < opening or (not allow_late and now > lock + timedelta(days=5)):
         return {"status": "outside event window"}
     if event.get("finalized_at"):
         return {"status": "finalized"}

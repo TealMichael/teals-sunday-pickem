@@ -26,14 +26,14 @@ from weekly import POSITIONS, et_label, parse_timestamp
 from gate6_ui import render_launch_readiness
 import newsletter as _newsletter
 # Previous guard: getattr(_newsletter, "NEWSLETTER_LOGIC_SCHEMA_VERSION", 0) < 2
-if getattr(_newsletter, "NEWSLETTER_LOGIC_SCHEMA_VERSION", 0) < 3:
+if getattr(_newsletter, "NEWSLETTER_LOGIC_SCHEMA_VERSION", 0) < 4:
     _newsletter = importlib.reload(_newsletter)
 build_tuesday_newsletter = _newsletter.build_tuesday_newsletter
 load_newsletter_data = _newsletter.load_newsletter_data
 sms_segment_estimate = _newsletter.sms_segment_estimate
 
 UTC = timezone.utc
-GATE5_UI_SCHEMA_VERSION = 16
+GATE5_UI_SCHEMA_VERSION = 17
 # Previous release: GATE5_UI_SCHEMA_VERSION = 15
 # Previous release: GATE5_UI_SCHEMA_VERSION = 13
 # Previous release: GATE5_UI_SCHEMA_VERSION = 12
@@ -1348,8 +1348,22 @@ def render_commissioner_dashboard(store, *, pin_pepper: str, linked_player: bool
             from turkey_bowl_ui import render_commissioner_turkey
             with st.expander("🦃 Turkey Bowl — special event controls", expanded=False):
                 render_commissioner_turkey(store)
+            from christmas_bowl_ui import render_commissioner_christmas
+            with st.expander("🎄 Christmas Bowl — special event controls", expanded=False):
+                render_commissioner_christmas(store)
     elif tool == "Newsletter":
         _render_newsletter(store, week)
+        from christmas_bowl import ChristmasBowlService
+        christmas_rows = ChristmasBowlService(store).results(season=int(week.get("season") or 2026))
+        if christmas_rows:
+            from christmas_bowl import christmas_award_ids
+            tree, coal = christmas_award_ids(christmas_rows)
+            lines = ["🎄 Teal's Christmas Bowl — Final"]
+            for row in christmas_rows:
+                pid = str(row["player_id"])
+                icons = (" 🎄" if pid in tree else "") + (" 🪨" if pid in coal else "")
+                lines.append(f"{row['finish_rank']}. {row['nickname_snapshot']}{icons} — {float(row['weekly_score']):.1f} fantasy pts (+{row['season_points']} season pts)")
+            st.text_area("Christmas Bowl recap (copy/paste)", "\n".join(lines), height=220, key="christmas_newsletter")
     elif tool == "Players":
         _render_players(store, week, pin_pepper)
     elif tool == "Corrections":

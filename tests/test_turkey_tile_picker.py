@@ -559,6 +559,7 @@ def _holiday_placement_screen(monkeypatch, *, archived: bool, phase: str, openin
 
     namespace.update(
         st=screen,
+        datetime=types.SimpleNamespace(now=lambda tz: __import__("datetime").datetime(2026, 11, 29, tzinfo=tz)),
         _take_lineup_action=lambda player: None,
         _onboarding=lambda *a: False,
         render_gate4_demo=lambda player: None,

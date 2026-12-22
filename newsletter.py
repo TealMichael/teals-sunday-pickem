@@ -8,7 +8,7 @@ from gate4 import add_zero_point_players, build_season_standings
 from season_results import season_results_with_turkey
 from weekly import POSITIONS
 
-NEWSLETTER_LOGIC_SCHEMA_VERSION = 3
+NEWSLETTER_LOGIC_SCHEMA_VERSION = 4
 # Previous release: NEWSLETTER_LOGIC_SCHEMA_VERSION = 2
 
 

@@ -48,7 +48,7 @@ from weekly import (
 )
 
 UTC = timezone.utc
-WEEKLY_UI_SCHEMA_VERSION = 19
+WEEKLY_UI_SCHEMA_VERSION = 21
 # Previous performance release: WEEKLY_UI_SCHEMA_VERSION = 16
 # Previous release: WEEKLY_UI_SCHEMA_VERSION = 15
 # Previous release: WEEKLY_UI_SCHEMA_VERSION = 14
@@ -1184,6 +1184,23 @@ def render_player_game(
     # remains a reachable results archive rather than disappearing Dec 6.
     # The open holiday destination is still handled first so its Back button
     # works at any time. No regular Sunday selection/scoring paths change.
+    christmas = None
+    christmas_at_bottom = False
+    if not bool(week.get("is_demo")) and int(week.get("season") or 0) == 2026:
+        from datetime import date
+        from weekly import ET
+        if datetime.now(ET).date() >= date(2026,12,22):
+            from christmas_bowl import ChristmasBowlService
+            from christmas_bowl_ui import at_bottom, home_card as christmas_card
+            try:
+                christmas = ChristmasBowlService(store).event(2026)
+            except Exception:
+                st.caption("Christmas Bowl status temporarily unavailable.")
+            if christmas:
+                christmas_at_bottom = at_bottom(christmas)
+                if not christmas_at_bottom or st.session_state.get("christmas_bowl_open"):
+                    if christmas_card(store, christmas, player):
+                        return
     holiday = None
     holiday_at_bottom = False
     render_home_card = None
@@ -1199,6 +1216,8 @@ def render_player_game(
 
     def _render_bottom_turkey_card() -> None:
         """Append the archive link only on Sunday's home/live screens."""
+        if christmas is not None and christmas_at_bottom:
+            christmas_card(store, christmas, player)
         if holiday is not None and holiday_at_bottom and render_home_card is not None:
             st.divider()
             render_home_card(store, holiday, player)

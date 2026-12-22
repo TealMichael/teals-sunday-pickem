@@ -107,6 +107,6 @@ def test_final_turkey_standings_embed_loser_badge_next_to_nickname():
     values = [elt.value.id for elt in markup[0].values
               if isinstance(elt, ast.FormattedValue) and isinstance(elt.value, ast.Name)]
     assert values.index('trophy') < values.index('loser')
-    assert '{trophy}{loser}{escape(you)}' in source
-    assert 'TURKEY_BOWL_UI_SCHEMA_VERSION = 8' in source
-    assert 'getattr(_turkey_bowl_ui, "TURKEY_BOWL_UI_SCHEMA_VERSION", 0) < 8:' in Path('app.py').read_text()
+    assert '{trophy}{loser}{christmas}{escape(you)}' in source
+    assert 'TURKEY_BOWL_UI_SCHEMA_VERSION = 9' in source
+    assert 'getattr(_turkey_bowl_ui, "TURKEY_BOWL_UI_SCHEMA_VERSION", 0) < 9:' in Path('app.py').read_text()

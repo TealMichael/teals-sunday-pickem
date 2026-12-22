@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-COORDINATED_CLOCK_VERSION = 2
+COORDINATED_CLOCK_VERSION = 3
 
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
