@@ -1,0 +1,38 @@
+name: Pickem Christmas Bowl
+on:
+  schedule:
+    - cron: '7,37 0-23 22-24 12 *'
+      timezone: America/New_York
+    - cron: '7,17,27,37,47,57 0-12 25 12 *'
+      timezone: America/New_York
+    - cron: '2,7,12,17,22,27,32,37,42,47,52,57 13-23 25 12 *'
+      timezone: America/New_York
+    - cron: '7,17,27,37,47,57 0-3 26 12 *'
+      timezone: America/New_York
+    - cron: '7,37 8-23 26 12 *'
+      timezone: America/New_York
+    - cron: '7 9,15,21 27-30 12 *'
+      timezone: America/New_York
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pickem-christmas-bowl
+  cancel-in-progress: false
+jobs:
+  holiday:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: pip install -r requirements-backend.txt
+      - name: Refresh Christmas Bowl data and awards
+        env:
+          CHRISTMAS_FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: python scripts/christmas_refresh.py
